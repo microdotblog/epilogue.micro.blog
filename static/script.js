@@ -1,3 +1,62 @@
+async function loadRecentBooks() {
+  const section = document.querySelector('.recent-books');
+  const covers = section.querySelector('.book-covers');
+  let feed;
+  try {
+    const response = await fetch('https://micro.blog/posts/discover/books');
+    if (!response.ok) return;
+    feed = await response.json();
+  } catch {
+    return;
+  }
+  if (!Array.isArray(feed?.items)) return;
+
+  const seen = new Set();
+  const posts = feed.items.filter(item => {
+    const book = item?._microblog;
+    if (!/^https:\/\//i.test(book?.cover_url) || !/^https?:\/\//i.test(item.url)) return false;
+    const key = book.isbn || book.cover_url;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  if (!posts.length) return;
+
+  function fillRow() {
+    // The grid's auto-fill columns tell us how many complete covers fit.
+    const columns = getComputedStyle(covers).gridTemplateColumns.split(' ').length;
+    const count = Math.min(columns, posts.length);
+    while (covers.childElementCount > count) covers.lastElementChild.remove();
+    while (covers.childElementCount < count) {
+      const post = posts[covers.childElementCount];
+      const book = post._microblog;
+      const link = document.createElement('a');
+      link.href = post.url;
+      const image = document.createElement('img');
+      image.alt = book.book_title ? `Read the post about ${book.book_title}` : 'Read the book post';
+      image.addEventListener('error', () => {
+        if (!link.isConnected) return;
+        posts.splice(posts.indexOf(post), 1);
+        link.remove();
+        fillRow();
+      });
+      image.src = book.cover_url;
+      link.append(image);
+      covers.append(link);
+    }
+    if (!posts.length) {
+      observer.disconnect();
+      section.hidden = true;
+    }
+  }
+
+  const observer = new ResizeObserver(fillRow);
+  section.hidden = false;
+  observer.observe(covers);
+}
+
+loadRecentBooks();
+
 const screenshots = [
   { key: 'bookshelves', title: 'Your bookshelves', alt: 'The Currently reading bookshelf in Epilogue, with a search field and barcode scan button.' },
   { key: 'book-details', title: 'A closer look at a book', alt: 'Jade City by Fonda Lee, with its cover, description, and bookshelf options.' },
