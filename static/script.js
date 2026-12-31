@@ -1,15 +1,22 @@
 async function loadRecentBooks() {
   const section = document.querySelector('.recent-books');
   const covers = section.querySelector('.book-covers');
+  covers.setAttribute('aria-busy', 'true');
+  section.hidden = false;
+
   let feed;
   try {
-    const response = await fetch('https://micro.blog/posts/discover/books');
-    if (!response.ok) return;
-    feed = await response.json();
+    const response = await fetch('https://micro.blog/posts/discover/books', {
+      signal: AbortSignal.timeout?.(10000)
+    });
+    if (response.ok) feed = await response.json();
   } catch {
+    // The rest of the homepage works without the Discover feed.
+  }
+  if (!Array.isArray(feed?.items)) {
+    section.hidden = true;
     return;
   }
-  if (!Array.isArray(feed?.items)) return;
 
   const seen = new Set();
   const posts = feed.items.filter(item => {
@@ -20,7 +27,12 @@ async function loadRecentBooks() {
     seen.add(key);
     return true;
   });
-  if (!posts.length) return;
+
+  function revealWhenReady() {
+    if (covers.getAttribute('aria-busy') === 'true' && !covers.querySelector('.loading')) {
+      covers.setAttribute('aria-busy', 'false');
+    }
+  }
 
   function fillRow() {
     // The grid's auto-fill columns tell us how many complete covers fit.
@@ -32,13 +44,28 @@ async function loadRecentBooks() {
       const book = post._microblog;
       const link = document.createElement('a');
       link.href = post.url;
+      link.classList.add('loading');
       const image = document.createElement('img');
       image.alt = book.book_title ? `Read the post about ${book.book_title}` : 'Read the book post';
-      image.addEventListener('error', () => {
+
+      // A stalled image shouldn't keep the entire strip loading.
+      const timeout = setTimeout(skipCover, 8000);
+      function skipCover() {
+        clearTimeout(timeout);
         if (!link.isConnected) return;
         posts.splice(posts.indexOf(post), 1);
         link.remove();
         fillRow();
+      }
+
+      image.addEventListener('error', skipCover);
+      image.addEventListener('load', () => {
+        clearTimeout(timeout);
+        if (!link.isConnected) return;
+        // Open Library returns a 1×1 image when a cover is missing.
+        if (image.naturalWidth === 1 && image.naturalHeight === 1) return skipCover();
+        link.classList.remove('loading');
+        revealWhenReady();
       });
       image.src = book.cover_url;
       link.append(image);
@@ -47,11 +74,12 @@ async function loadRecentBooks() {
     if (!posts.length) {
       observer.disconnect();
       section.hidden = true;
+      return;
     }
+    revealWhenReady();
   }
 
   const observer = new ResizeObserver(fillRow);
-  section.hidden = false;
   observer.observe(covers);
 }
 
